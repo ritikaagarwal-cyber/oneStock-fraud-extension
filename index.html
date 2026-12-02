@@ -60,7 +60,9 @@
 <script>
 /* ---------- CONFIG: adjust to your tenant ---------- */
 const CONFIG = {
-  FIELD_PATH: "custom.fraud_status",   // where the value lives on the order
+  // Where the value lives on the order. Tried in order; then any "fraud_status" key at any depth.
+  FIELD_PATHS: ["information.fraud_status", "custom.fraud_status", "fraud_status"],
+  FIELD_KEY: "fraud_status",
   // Used only if the value is NOT already in the payload OneStock sends.
   // Check your OneStock API docs for the exact "get order" endpoint and auth.
   ORDER_URL: (apiUrl, orderId) => `${apiUrl}/orders/${encodeURIComponent(orderId)}`,
@@ -84,16 +86,25 @@ let shared = null;
 const getPath = (obj, path) =>
   path.split(".").reduce((o, k) => (o == null ? undefined : o[k]), obj);
 
-// Find the field either at the path itself or nested one level down (e.g. payload.order.custom...)
+// Find the field: first the known paths (at the top or one level down, e.g. payload.order.information...),
+// then any key named FIELD_KEY anywhere in the object.
 function findField(obj) {
   if (!obj || typeof obj !== "object") return undefined;
-  const direct = getPath(obj, CONFIG.FIELD_PATH);
-  if (direct !== undefined) return direct;
-  for (const k of Object.keys(obj)) {
-    if (obj[k] && typeof obj[k] === "object") {
-      const nested = getPath(obj[k], CONFIG.FIELD_PATH);
-      if (nested !== undefined) return nested;
+  const roots = [obj, ...Object.values(obj).filter((v) => v && typeof v === "object")];
+  for (const path of CONFIG.FIELD_PATHS) {
+    for (const root of roots) {
+      const v = getPath(root, path);
+      if (v !== undefined) return v;
     }
+  }
+  const seen = new Set();
+  const stack = [obj];
+  while (stack.length) {
+    const cur = stack.pop();
+    if (!cur || typeof cur !== "object" || seen.has(cur)) continue;
+    seen.add(cur);
+    if (Object.prototype.hasOwnProperty.call(cur, CONFIG.FIELD_KEY)) return cur[CONFIG.FIELD_KEY];
+    for (const v of Object.values(cur)) if (v && typeof v === "object") stack.push(v);
   }
   return undefined;
 }
