@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fraud status</title>
+<style>
+  :root {
+    --bg: #ffffff; --text: #1d2433; --muted: #5d6677; --line: #dfe3ea;
+    --ok: #1a7f4b; --ok-bg: #e6f4ec;
+    --warn: #8a5a00; --warn-bg: #fdf1d6;
+    --bad: #b3261e; --bad-bg: #fbe5e3;
+    --neutral: #3d4657; --neutral-bg: #eceff4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #161a22; --text: #e8ebf1; --muted: #9aa3b5; --line: #2c3342;
+      --ok: #6fd3a0; --ok-bg: #16352a;
+      --warn: #f2c66d; --warn-bg: #3a2e12;
+      --bad: #f19a94; --bad-bg: #3d1d1b;
+      --neutral: #c5ccdb; --neutral-bg: #262c3a;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { padding: 20px 24px; max-width: 520px; }
+  h1 { font-size: 16px; font-weight: 600; margin: 0 0 4px; }
+  .order { color: var(--muted); font-size: 13px; margin: 0 0 16px; }
+  .badge { display: inline-block; padding: 6px 14px; border-radius: 999px;
+    font-weight: 600; font-size: 15px; }
+  .ok { background: var(--ok-bg); color: var(--ok); }
+  .warn { background: var(--warn-bg); color: var(--warn); }
+  .bad { background: var(--bad-bg); color: var(--bad); }
+  .neutral { background: var(--neutral-bg); color: var(--neutral); }
+  .msg { margin: 14px 0 0; color: var(--muted); font-size: 14px; }
+  .err { color: var(--bad); }
+  details { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 10px; }
+  summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  summary:focus-visible, button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  pre { overflow-x: auto; background: var(--neutral-bg); padding: 10px; border-radius: 6px;
+    font-size: 12px; max-height: 220px; }
+  button { margin-top: 16px; font: inherit; padding: 6px 12px; border-radius: 6px;
+    border: 1px solid var(--line); background: transparent; color: var(--text); cursor: pointer; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Fraud status</h1>
+  <p class="order" id="order">Waiting for order…</p>
+  <div id="result" aria-live="polite"><span class="badge neutral">Loading…</span></div>
+  <p class="msg" id="msg"></p>
+  <button id="refresh" hidden>Refresh</button>
+  <details>
+    <summary>Data received from OneStock</summary>
+    <pre id="debug">{}</pre>
+  </details>
+</main>
+
+<script>
+/* ---------- CONFIG: adjust to your tenant ---------- */
+const CONFIG = {
+  FIELD_PATH: "custom.fraud_status",   // where the value lives on the order
+  // Used only if the value is NOT already in the payload OneStock sends.
+  // Check your OneStock API docs for the exact "get order" endpoint and auth.
+  ORDER_URL: (apiUrl, orderId) => `${apiUrl}/orders/${encodeURIComponent(orderId)}`,
+  // Map raw values to a badge colour. Unknown values show as neutral.
+  STYLES: {
+    approved: "ok", passed: "ok", clear: "ok", accepted: "ok",
+    review: "warn", pending: "warn", manual_review: "warn",
+    rejected: "bad", declined: "bad", fraud: "bad", failed: "bad"
+  }
+};
+/* --------------------------------------------------- */
+
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const parentUrl = params.get("parent_url");
+let parentOrigin = "*";
+try { if (parentUrl) parentOrigin = new URL(parentUrl).origin; } catch (_) {}
+
+let shared = null;
+
+const getPath = (obj, path) =>
+  path.split(".").reduce((o, k) => (o == null ? undefined : o[k]), obj);
+
+// Find the field either at the path itself or nested one level down (e.g. payload.order.custom...)
+function findField(obj) {
+  if (!obj || typeof obj !== "object") return undefined;
+  const direct = getPath(obj, CONFIG.FIELD_PATH);
+  if (direct !== undefined) return direct;
+  for (const k of Object.keys(obj)) {
+    if (obj[k] && typeof obj[k] === "object") {
+      const nested = getPath(obj[k], CONFIG.FIELD_PATH);
+      if (nested !== undefined) return nested;
+    }
+  }
+  return undefined;
+}
+
+function render(value) {
+  const el = $("result");
+  el.textContent = "";
+  const badge = document.createElement("span");
+  if (value === undefined || value === null || value === "") {
+    badge.className = "badge neutral";
+    badge.textContent = "Not set";
+    $("msg").textContent = "This order has no fraud status yet.";
+  } else {
+    const text = String(value);
+    badge.className = "badge " + (CONFIG.STYLES[text.toLowerCase()] || "neutral");
+    badge.textContent = text;
+    $("msg").textContent = "";
+  }
+  el.appendChild(badge);
+}
+
+function showError(text) {
+  $("result").textContent = "";
+  const p = document.createElement("span");
+  p.className = "badge neutral";
+  p.textContent = "Unavailable";
+  $("result").appendChild(p);
+  $("msg").className = "msg err";
+  $("msg").textContent = text;
+}
+
+async function load() {
+  if (!shared) return;
+  const orderId = shared.order_id || (shared.order_ids && shared.order_ids[0]);
+  $("order").textContent = orderId ? `Order ${orderId}` : "Order";
+  $("debug").textContent = JSON.stringify(shared, null, 2);
+  $("msg").className = "msg";
+
+  // 1) Value already in the payload?
+  const fromPayload = findField(shared);
+  if (fromPayload !== undefined) { render(fromPayload); return; }
+
+  // 2) Otherwise fetch the order from the OneStock API.
+  if (!shared.api_url || !orderId) {
+    showError("OneStock did not send an order ID or API URL. Open “Data received” below to see what arrived.");
+    return;
+  }
+  $("refresh").hidden = false;
+  try {
+    const res = await fetch(CONFIG.ORDER_URL(shared.api_url, orderId), {
+      headers: { "Accept": "application/json" },
+      credentials: "include"
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const order = await res.json();
+    render(findField(order));
+  } catch (e) {
+    showError("Could not load the order (" + e.message + "). Check ORDER_URL and authentication in the extension config.");
+  }
+}
+
+window.addEventListener("message", (event) => {
+  if (parentOrigin !== "*" && event.origin !== parentOrigin) return;
+  const d = event.data;
+  if (!d || typeof d !== "object") return;
+  if (d.type === "onestock_data") {
+    shared = d.data || {};
+    load();
+  }
+});
+
+$("refresh").addEventListener("click", load);
+
+// Handshake: tell OneStock we are ready to receive data
+window.parent.postMessage({ type: "extension_ready" }, parentOrigin);
+</script>
+</body>
+</html>
