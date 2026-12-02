@@ -60,11 +60,9 @@
 <script>
 /* ---------- CONFIG: adjust to your tenant ---------- */
 const CONFIG = {
-  // Where the value lives on the order. Tried in order; then any "fraud_status" key at any depth.
-  FIELD_PATHS: ["information.fraud_status", "custom.fraud_status", "fraud_status"],
-  // Shopify metafields are stored with a dotted key: information.shopify_metafields["custom.fraud_status"]
-  // (found by the any-depth search below).
-  FIELD_KEY: "fraud_status",
+  // Exact key name, dot included. In your API response it sits at
+  // information.shopify_metafields["custom.fraud_status"]
+  FIELD_KEY: "custom.fraud_status",
   // Used only if the value is NOT already in the payload OneStock sends.
   // Check your OneStock API docs for the exact "get order" endpoint and auth.
   ORDER_URL: (apiUrl, orderId) => `${apiUrl}/orders/${encodeURIComponent(orderId)}`,
@@ -85,31 +83,13 @@ try { if (parentUrl) parentOrigin = new URL(parentUrl).origin; } catch (_) {}
 
 let shared = null;
 
-const getPath = (obj, path) =>
-  path.split(".").reduce((o, k) => (o == null ? undefined : o[k]), obj);
-
-// Find the field: first the known paths (at the top or one level down, e.g. payload.order.information...),
-// then any key named FIELD_KEY anywhere in the object.
-function findField(obj) {
-  if (!obj || typeof obj !== "object") return undefined;
-  const roots = [obj, ...Object.values(obj).filter((v) => v && typeof v === "object")];
-  for (const path of CONFIG.FIELD_PATHS) {
-    for (const root of roots) {
-      const v = getPath(root, path);
-      if (v !== undefined) return v;
-    }
-  }
-  const seen = new Set();
-  const stack = [obj];
-  while (stack.length) {
-    const cur = stack.pop();
-    if (!cur || typeof cur !== "object" || seen.has(cur)) continue;
-    seen.add(cur);
-    // Match "fraud_status" and dotted keys like Shopify metafields' "custom.fraud_status".
-    for (const [k, v] of Object.entries(cur)) {
-      if (k === CONFIG.FIELD_KEY || k.endsWith("." + CONFIG.FIELD_KEY)) return v;
-    }
-    for (const v of Object.values(cur)) if (v && typeof v === "object") stack.push(v);
+// Find a key by its exact name (dots included) anywhere in the object, at any depth
+function findField(obj, key = CONFIG.FIELD_KEY, depth = 0) {
+  if (!obj || typeof obj !== "object" || depth > 8) return undefined;
+  if (Object.prototype.hasOwnProperty.call(obj, key)) return obj[key];
+  for (const k of Object.keys(obj)) {
+    const found = findField(obj[k], key, depth + 1);
+    if (found !== undefined) return found;
   }
   return undefined;
 }
