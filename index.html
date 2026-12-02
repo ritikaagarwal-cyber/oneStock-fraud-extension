@@ -62,6 +62,8 @@
 const CONFIG = {
   // Where the value lives on the order. Tried in order; then any "fraud_status" key at any depth.
   FIELD_PATHS: ["information.fraud_status", "custom.fraud_status", "fraud_status"],
+  // Shopify metafields are stored with a dotted key: information.shopify_metafields["custom.fraud_status"]
+  // (found by the any-depth search below).
   FIELD_KEY: "fraud_status",
   // Used only if the value is NOT already in the payload OneStock sends.
   // Check your OneStock API docs for the exact "get order" endpoint and auth.
@@ -103,7 +105,10 @@ function findField(obj) {
     const cur = stack.pop();
     if (!cur || typeof cur !== "object" || seen.has(cur)) continue;
     seen.add(cur);
-    if (Object.prototype.hasOwnProperty.call(cur, CONFIG.FIELD_KEY)) return cur[CONFIG.FIELD_KEY];
+    // Match "fraud_status" and dotted keys like Shopify metafields' "custom.fraud_status".
+    for (const [k, v] of Object.entries(cur)) {
+      if (k === CONFIG.FIELD_KEY || k.endsWith("." + CONFIG.FIELD_KEY)) return v;
+    }
     for (const v of Object.values(cur)) if (v && typeof v === "object") stack.push(v);
   }
   return undefined;
